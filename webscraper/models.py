@@ -1,5 +1,5 @@
-from pydantic import BaseModel, Field, AliasChoices
-from typing import Optional
+from pydantic import BaseModel, Field, AliasChoices, model_validator
+from typing import Optional, Dict, Any
 from datetime import datetime
 
 
@@ -26,10 +26,42 @@ class WellData(BaseModel):
     true_vertical_depth: Optional[str] = Field(None, validation_alias=AliasChoices("True Vertical Depth", "TVD"))
     latitude: Optional[str] = Field(None, alias="Latitude")
     longitude: Optional[str] = Field(None, alias="Longitude")
+    lat_long_raw: Optional[str] = Field(None, validation_alias=AliasChoices("Lat/Long"), exclude=True)
+    coordinate_reference_system: Optional[str] = Field(None, validation_alias=AliasChoices("Coordinate Reference System", "CRS"), serialization_alias="CRS")
 
     model_config = {
         "populate_by_name": True,  # Allow initialization by field name or alias
     }
+
+    @model_validator(mode='before')
+    @classmethod
+    def parse_lat_long(cls, data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Parse latitude, longitude, and CRS from the Lat/Long field if present.
+        Example format: "32.8157602576382,-104.131764955073 NAD83"
+        """
+        # Get the raw lat/long value using either alias
+        latlong_raw = data.get("Lat/Long") or data.get("lat_long_raw")
+
+        # Only parse if we have a value and lat/lon aren't already set
+        if latlong_raw and not data.get("Latitude") and not data.get("Longitude"):
+            parts = latlong_raw.split()
+
+            if parts:
+                first_part = parts[0]
+
+                # Parse lat/long from first part (format: "lat,lon")
+                if "," in first_part:
+                    lat, lon = first_part.split(",", 1)
+                    data["Latitude"] = lat.strip() or None
+                    data["Longitude"] = lon.strip() or None
+
+                # Extract CRS from remaining parts if present (e.g., "NAD83")
+                if len(parts) > 1 and not data.get("Coordinate Reference System") and not data.get("CRS"):
+                    crs = " ".join(parts[1:]).strip()
+                    data["Coordinate Reference System"] = crs or None
+
+        return data
 
     def to_db_tuple(self) -> tuple:
         """Convert the model to a tuple for database insertion."""
@@ -53,5 +85,6 @@ class WellData(BaseModel):
             self.last_inspection,
             self.true_vertical_depth,
             self.latitude,
-            self.longitude
+            self.longitude,
+            self.coordinate_reference_system
         )

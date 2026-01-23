@@ -61,19 +61,6 @@ def get_span_value_by_label_text(soup: BeautifulSoup, label_text: str) -> Option
     return value if value else None
 
 
-def parse_lat_long(latlong_raw: Optional[str]) -> Dict[str, Optional[str]]:
-    """Parse latitude and longitude from raw string format."""
-    if not latlong_raw:
-        return {"Latitude": None, "Longitude": None}
-
-    first_part = latlong_raw.split()[0]
-    if "," not in first_part:
-        return {"Latitude": None, "Longitude": None}
-
-    lat, lon = first_part.split(",", 1)
-    return {"Latitude": lat.strip() or None, "Longitude": lon.strip() or None}
-
-
 def scrape_well_details(html_content: str, api_id: str) -> WellData:
     """Parse well details from HTML content and return as WellData model."""
     soup = BeautifulSoup(html_content, "html.parser")
@@ -103,14 +90,10 @@ def scrape_well_details(html_content: str, api_id: str) -> WellData:
     for field, lab_text in label_map.items():
         data[field] = get_span_value_by_label_text(soup, lab_text)
 
-    # Parse lat/long and add to data
-    data.update(parse_lat_long(data.get("Lat/Long")))
-    data.pop("Lat/Long", None)
-
     # Use the API ID from the fetch request as the primary identifier
     data["API"] = api_id
 
-    # Create and return WellData model instance
+    # Create and return WellData model instance (model will parse Lat/Long automatically)
     return WellData(**data)
 
 
@@ -141,6 +124,7 @@ def init_database(db_path: str = './database/wells.db') -> sqlite3.Connection:
             true_vertical_depth TEXT,
             latitude TEXT,
             longitude TEXT,
+            coordinate_reference_system TEXT,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     ''')
@@ -166,8 +150,8 @@ def bulk_insert_well_data(conn: sqlite3.Connection, data_list: list[WellData]):
             multi_lateral, mineral_owner, surface_owner, surface_location,
             gl_elevation, kb_elevation, df_elevation, single_multiple_completion,
             potash_waiver, spud_date, last_inspection, true_vertical_depth,
-            latitude, longitude
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            latitude, longitude, coordinate_reference_system
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ''', values)
 
     conn.commit()
@@ -179,7 +163,7 @@ def main():
     # Read API IDs from CSV
     csv_file_path = './apis_pythondev_test.csv'
     df = pd.read_csv(csv_file_path)
-    api_ids = df['api'].tolist()
+    api_ids = df['api'].tolist()[:25]
 
     print(f"Processing {len(api_ids)} wells sequentially...")
     print(f"API IDs: {api_ids}\n")
