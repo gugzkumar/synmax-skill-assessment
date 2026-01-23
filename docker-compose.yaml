@@ -12,8 +12,30 @@ services:
         COPY requirements.txt requirements.txt
         RUN pip install -r requirements.txt
     volumes:
-      - ./webscraper:/app
+      - ./webscraper:/app/webscraper
+      - ./common:/app/common
       - ./database:/app/database
     working_dir: /app
+    environment:
+      - PYTHONPATH=/app
+    command: python /app/webscraper/main.py
 
-    command: python /app/main.py
+  api:
+    build:
+      context: ./api
+      dockerfile_inline: |
+        FROM python:3.13-slim
+        WORKDIR /app
+        COPY requirements.txt requirements.txt
+        RUN pip install -r requirements.txt
+        RUN pip install uvicorn[standard]
+    volumes:
+      - ./api:/app/api
+      - ./common:/app/common
+      - ./database:/app/database
+    working_dir: /app
+    ports:
+      - "8000:8000"
+    environment:
+      - PYTHONPATH=/app
+    command: uvicorn api.main:app --host 0.0.0.0 --port 8000 --reload

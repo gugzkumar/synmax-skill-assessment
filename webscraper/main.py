@@ -4,8 +4,9 @@ import pandas as pd
 import sqlite3
 import time
 from typing import Optional, Dict, Any
-from models import WellData
 
+# Import shared model
+from common.models import WellData
 
 BASE_URL = 'https://wwwapps.emnrd.nm.gov/OCD/OCDPermitting/Data/WellDetails.aspx'
 
@@ -161,7 +162,7 @@ def bulk_insert_well_data(conn: sqlite3.Connection, data_list: list[WellData]):
 def main():
     """Main function to fetch and store well data for first 5 API IDs."""
     # Read API IDs from CSV
-    csv_file_path = './apis_pythondev_test.csv'
+    csv_file_path = './webscraper/apis_pythondev_test.csv'
     df = pd.read_csv(csv_file_path)
     api_ids = df['api'].tolist()[:25]
 
