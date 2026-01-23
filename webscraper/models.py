@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, AliasChoices
 from typing import Optional
 from datetime import datetime
 
@@ -23,7 +23,7 @@ class WellData(BaseModel):
     potash_waiver: Optional[str] = Field(None, alias="Potash Waiver")
     spud_date: Optional[str] = Field(None, alias="Spud Date")
     last_inspection: Optional[str] = Field(None, alias="Last Inspection")
-    true_vertical_depth: Optional[str] = Field(None, alias="TVD")
+    true_vertical_depth: Optional[str] = Field(None, validation_alias=AliasChoices("TVD", "True Vertical Depth"))
     latitude: Optional[str] = Field(None, alias="Latitude")
     longitude: Optional[str] = Field(None, alias="Longitude")
 
