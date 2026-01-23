@@ -1,1 +1,1 @@
-# synmax-skill-assessment
+# SynMax Python Take Home

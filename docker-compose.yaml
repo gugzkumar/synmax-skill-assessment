@@ -1,0 +1,19 @@
+# 3 Python Services:
+# - Service A: Web Scraper That Fetches Data and Creates a CSV
+# - Service B: SQL Lite Database
+# - Service C: API to Expose Data from Database
+
+services:
+  webscraper:
+    build:
+      context: ./webscraper
+      dockerfile_inline: |
+        FROM python:3.13-slim
+        COPY requirements.txt requirements.txt
+        RUN pip install -r requirements.txt
+    volumes:
+      - ./webscraper:/app
+      - ./database:/app/database
+    working_dir: /app
+
+    command: python /app/main.py
