@@ -1,14 +1,13 @@
 import sqlite3
 from pathlib import Path
-from contextlib import contextmanager
-from typing import Generator
 import json
 
 from fastapi import FastAPI, HTTPException, status
 from fastapi.responses import JSONResponse
 
-# Import shared models
+# Import shared models and database utilities
 from common.models import WellData, GeoPolygon, GeoLocation
+from common.database import get_db_connection
 
 app = FastAPI(
     title="Well Data API",
@@ -18,20 +17,6 @@ app = FastAPI(
 
 # Database path - relative to container's working directory
 DB_PATH = Path("/app/database/wells.db")
-
-
-@contextmanager
-def get_db_connection() -> Generator[sqlite3.Connection, None, None]:
-    """
-    Context manager for database connections.
-    Ensures connections are properly closed even if errors occur.
-    """
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row  # Access columns by name
-    try:
-        yield conn
-    finally:
-        conn.close()
 
 
 @app.get("/")
@@ -94,7 +79,7 @@ def search_wells_by_polygon(
         )
 
         # Query database with polygon filter
-        with get_db_connection() as conn:
+        with get_db_connection(DB_PATH) as conn:
             cursor = conn.cursor()
 
             # Select all well fields matching polygon condition
@@ -160,7 +145,7 @@ def get_well(api_id: str):
         HTTPException 500: If database error occurs
     """
     try:
-        with get_db_connection() as conn:
+        with get_db_connection(DB_PATH) as conn:
             cursor = conn.cursor()
 
             # Query for specific well by API ID (primary key)
