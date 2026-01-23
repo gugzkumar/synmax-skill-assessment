@@ -1,6 +1,6 @@
-from pydantic import BaseModel, Field, AliasChoices, model_validator
+from pydantic import BaseModel, Field, AliasChoices, model_validator, field_validator
 from typing import Optional, Dict, Any
-from datetime import datetime
+from datetime import datetime, date
 
 
 class WellData(BaseModel):
@@ -16,22 +16,57 @@ class WellData(BaseModel):
     mineral_owner: Optional[str] = Field(None, alias="Mineral Owner")
     surface_owner: Optional[str] = Field(None, alias="Surface Owner")
     surface_location: Optional[str] = Field(None, alias="Surface Location")
-    gl_elevation: Optional[str] = Field(None, alias="GL Elevation")
-    kb_elevation: Optional[str] = Field(None, alias="KB Elevation")
-    df_elevation: Optional[str] = Field(None, alias="DF Elevation")
+    gl_elevation: Optional[float] = Field(None, alias="GL Elevation")
+    kb_elevation: Optional[float] = Field(None, alias="KB Elevation")
+    df_elevation: Optional[float] = Field(None, alias="DF Elevation")
     single_multiple_completion: Optional[str] = Field(None, validation_alias=AliasChoices("Single/Multiple Completion", "Sing/Mult Compl"), serialization_alias='Single/Multiple Completion')
     potash_waiver: Optional[str] = Field(None, alias="Potash Waiver")
-    spud_date: Optional[str] = Field(None, validation_alias=AliasChoices("Spud Date", "Spud"), serialization_alias="Spud Date")
-    last_inspection: Optional[str] = Field(None, alias="Last Inspection")
-    true_vertical_depth: Optional[str] = Field(None, validation_alias=AliasChoices("True Vertical Depth", "TVD"), serialization_alias="TVD")
-    latitude: Optional[str] = Field(None, alias="Latitude")
-    longitude: Optional[str] = Field(None, alias="Longitude")
+    spud_date: Optional[date] = Field(None, validation_alias=AliasChoices("Spud Date", "Spud"), serialization_alias="Spud Date")
+    last_inspection: Optional[date] = Field(None, alias="Last Inspection")
+    true_vertical_depth: Optional[float] = Field(None, validation_alias=AliasChoices("True Vertical Depth", "TVD"), serialization_alias="TVD")
+    latitude: Optional[float] = Field(None, alias="Latitude")
+    longitude: Optional[float] = Field(None, alias="Longitude")
     lat_long_raw: Optional[str] = Field(None, validation_alias=AliasChoices("Lat/Long"), exclude=True)
     coordinate_reference_system: Optional[str] = Field(None, validation_alias=AliasChoices("Coordinate Reference System", "CRS"), serialization_alias="CRS")
 
     model_config = {
         "populate_by_name": True,  # Allow initialization by field name or alias
     }
+
+    @field_validator('gl_elevation', 'kb_elevation', 'df_elevation', 'true_vertical_depth', 'latitude', 'longitude', mode='before')
+    @classmethod
+    def parse_float_fields(cls, v):
+        """Convert string values to float, handling empty strings and None."""
+        if v is None or v == '' or (isinstance(v, str) and v.strip() == ''):
+            return None
+        if isinstance(v, (int, float)):
+            return float(v)
+        if isinstance(v, str):
+            try:
+                return float(v.strip())
+            except ValueError:
+                return None
+        return None
+
+    @field_validator('spud_date', 'last_inspection', mode='before')
+    @classmethod
+    def parse_date_fields(cls, v):
+        """Convert string values to date, handling various date formats."""
+        if v is None or v == '' or (isinstance(v, str) and v.strip() == ''):
+            return None
+        if isinstance(v, date):
+            return v
+        if isinstance(v, datetime):
+            return v.date()
+        if isinstance(v, str):
+            v = v.strip()
+            # Try common date formats
+            for fmt in ['%Y-%m-%d', '%m/%d/%Y', '%m-%d-%Y', '%d/%m/%Y', '%Y/%m/%d']:
+                try:
+                    return datetime.strptime(v, fmt).date()
+                except ValueError:
+                    continue
+        return None
 
     @model_validator(mode='before')
     @classmethod
@@ -81,8 +116,8 @@ class WellData(BaseModel):
             self.df_elevation,
             self.single_multiple_completion,
             self.potash_waiver,
-            self.spud_date,
-            self.last_inspection,
+            self.spud_date.isoformat() if self.spud_date else None,
+            self.last_inspection.isoformat() if self.last_inspection else None,
             self.true_vertical_depth,
             self.latitude,
             self.longitude,
@@ -105,6 +140,17 @@ class WellData(BaseModel):
         Returns:
             WellData instance with populated_by_name=True allowing field name usage
         """
+        # Helper to parse date strings from database
+        def parse_date_str(date_str):
+            if date_str is None or date_str == '':
+                return None
+            if isinstance(date_str, date):
+                return date_str
+            try:
+                return datetime.fromisoformat(date_str).date()
+            except (ValueError, AttributeError):
+                return None
+
         return cls(
             api=row[0],
             operator=row[1],
@@ -121,8 +167,8 @@ class WellData(BaseModel):
             df_elevation=row[12],
             single_multiple_completion=row[13],
             potash_waiver=row[14],
-            spud_date=row[15],
-            last_inspection=row[16],
+            spud_date=parse_date_str(row[15]),
+            last_inspection=parse_date_str(row[16]),
             true_vertical_depth=row[17],
             latitude=row[18],
             longitude=row[19],
