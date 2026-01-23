@@ -164,7 +164,7 @@ def main():
     # Read API IDs from CSV
     csv_file_path = './webscraper/apis_pythondev_test.csv'
     df = pd.read_csv(csv_file_path)
-    api_ids = df['api'].tolist()[:25]
+    api_ids = df['api'].tolist()
 
     print(f"Processing {len(api_ids)} wells sequentially...")
     print(f"API IDs: {api_ids}\n")

@@ -222,6 +222,7 @@ def page_search_wells_on_map():
     st.title("🗺️ Search Wells on Map")
     st.write("Explore well locations interactively on a map.")
 
+
     # Initialize session state
     if "polygon_coords" not in st.session_state:
         st.session_state.polygon_coords = None
@@ -229,6 +230,58 @@ def page_search_wells_on_map():
         st.session_state.polygon_input_text = ""
     if "map_key" not in st.session_state:
         st.session_state.map_key = 0
+    if "search_results" not in st.session_state:
+        st.session_state.search_results = None
+
+    st.subheader("Define Search Boundary")
+
+    coords_input = st.text_area(
+        "Enter polygon coordinates to wells within a geographic boundary:",
+        value=st.session_state.polygon_input_text,
+        placeholder="[(32.81,-104.19),(32.66,-104.32),(32.54,-104.24),(32.50,-104.03)]",
+        height=100,
+        help="Format: List of (latitude, longitude) tuples. Minimum 3 points required."
+    )
+    st.session_state.polygon_input_text = coords_input
+
+    # Buttons for polygon and search actions
+    col1, col2, col3, _ = st.columns([1.5, 1.5, 1, 3])
+
+    with col1:
+        if st.button("Update Search Boundary", type="primary"):
+            coords, error = parse_polygon_coordinates(st.session_state.polygon_input_text)
+            if error:
+                st.error(f"❌ {error}")
+            else:
+                st.session_state.polygon_coords = coords
+                st.session_state.search_results = None  # Clear previous search results
+                st.session_state.map_key += 1  # Trigger map rebuild
+                st.success(f"✓ Polygon updated with {len(coords)} points")
+                st.rerun()
+
+    with col2:
+        if st.button("Search Wells", disabled=not st.session_state.polygon_coords):
+            client = get_api_client()
+            try:
+                with st.spinner("Searching for wells in boundary..."):
+                    results = client.search_wells_by_polygon(
+                        st.session_state.polygon_coords
+                    )
+                    st.session_state.search_results = results
+                    st.success(f"✓ Found {len(results)} wells in boundary")
+                    st.rerun()
+            except requests.RequestException as e:
+                st.error(f"Search failed: {str(e)}")
+
+    with col3:
+        if st.button("Clear All"):
+            st.session_state.polygon_coords = None
+            st.session_state.polygon_input_text = ""
+            st.session_state.search_results = None
+            st.session_state.map_key += 1
+            st.rerun()
+    
+    st.divider()
 
     # Fetch wells
     client = get_api_client()
@@ -272,7 +325,7 @@ def page_search_wells_on_map():
             if latitudes and longitudes:
                 sw = [min(latitudes), min(longitudes)]
                 ne = [max(latitudes), max(longitudes)]
-                m.fit_bounds([sw, ne], padding=(100, 100))
+                m.fit_bounds([sw, ne], padding=(10, 10))
 
         # Render map once with key for controlled updates
         st_folium(
@@ -283,46 +336,69 @@ def page_search_wells_on_map():
             returned_objects=[]
         )
 
-        # Polygon controls
-        st.divider()
-        st.subheader("Define Search Boundary")
-
-        coords_input = st.text_area(
-            "Enter polygon coordinates:",
-            value=st.session_state.polygon_input_text,
-            placeholder="[(32.81,-104.19),(32.66,-104.32),(32.54,-104.24),(32.50,-104.03)]",
-            height=100,
-            help="Format: List of (latitude, longitude) tuples. Minimum 3 points required."
-        )
-        st.session_state.polygon_input_text = coords_input
-
-        # Buttons
-        col1, col2, _ = st.columns([1, 1, 3])
-
-        with col1:
-            if st.button("Update Polygon", type="primary"):
-                coords, error = parse_polygon_coordinates(st.session_state.polygon_input_text)
-                if error:
-                    st.error(f"❌ {error}")
-                else:
-                    st.session_state.polygon_coords = coords
-                    st.session_state.map_key += 1  # Trigger map rebuild
-                    st.success(f"✓ Polygon updated with {len(coords)} points")
-                    st.rerun()
-
-        with col2:
-            if st.button("Clear Polygon"):
-                st.session_state.polygon_coords = None
-                st.session_state.polygon_input_text = ""
-                st.session_state.map_key += 1  # Trigger map rebuild
-                st.info("Polygon cleared")
-                st.rerun()
-
         # Status display
         if st.session_state.polygon_coords:
             st.success(f"✓ Polygon active ({len(st.session_state.polygon_coords)} points)")
         else:
             st.info("○ No polygon defined")
+
+        # Display search results table if available
+        if st.session_state.search_results is not None:
+            st.divider()
+            st.subheader(f"🔍 Search Results ({len(st.session_state.search_results)} wells)")
+
+            if st.session_state.search_results:
+                # Convert to list of dicts for DataFrame display
+                df_data = []
+                for well in st.session_state.search_results:
+                    df_data.append({
+                        "API": well.api,
+                        "Operator": well.operator or "N/A",
+                        "Status": well.status or "N/A",
+                        "Well Type": well.well_type or "N/A",
+                        "Latitude": f"{well.latitude:.6f}" if well.latitude else "N/A",
+                        "Longitude": f"{well.longitude:.6f}" if well.longitude else "N/A",
+                        "Surface Location": well.surface_location or "N/A",
+                        "Spud Date": str(well.spud_date) if well.spud_date else "N/A"
+                    })
+
+                # Display as interactive table
+                st.dataframe(
+                    df_data,
+                    use_container_width=True,
+                    hide_index=True,
+                    height=400
+                )
+
+                # CSV download button
+                import pandas as pd
+                df = pd.DataFrame(df_data)
+                csv = df.to_csv(index=False)
+                st.download_button(
+                    label="📥 Download Results as CSV",
+                    data=csv,
+                    file_name="well_search_results.csv",
+                    mime="text/csv"
+                )
+
+                # Detailed view for selected well from results
+                st.divider()
+                st.subheader("Well Details")
+                selected_api = st.selectbox(
+                    "Select a well from search results",
+                    options=[well.api for well in st.session_state.search_results],
+                    key="selected_result_well"
+                )
+
+                if selected_api:
+                    selected_well = next(
+                        (w for w in st.session_state.search_results if w.api == selected_api),
+                        None
+                    )
+                    if selected_well:
+                        display_well_details(selected_well)
+            else:
+                st.info("No wells found within the defined boundary")
 
     except requests.RequestException as e:
         st.error(f"Error fetching well locations: {str(e)}")
@@ -389,7 +465,7 @@ def main():
     st.sidebar.subheader("Navigation")
     page = st.sidebar.radio(
         "Select a page",
-        options=["Get Well by ID", "Browse Wells", "Search Wells on Map"],
+        options=["Search Wells on Map", "Get Well by ID", "Browse Wells"],
         label_visibility="collapsed"
     )
 

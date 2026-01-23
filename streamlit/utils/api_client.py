@@ -1,6 +1,7 @@
 import os
 from typing import Optional
 import requests
+import json
 from common.models import WellData
 
 
@@ -120,3 +121,52 @@ class WellAPIClient:
             return len(wells)
         except Exception:
             return 0
+
+    def search_wells_by_polygon(
+        self,
+        polygon_coords: list[tuple[float, float]]
+    ) -> list[WellData]:
+        """
+        Search for wells within a polygon boundary.
+
+        Args:
+            polygon_coords: List of (latitude, longitude) tuples defining polygon
+                            Example: [(32.81, -104.19), (32.66, -104.32), ...]
+
+        Returns:
+            list[WellData]: Wells found within the polygon
+
+        Raises:
+            requests.RequestException: If connection or server error occurs
+        """
+        try:
+            # Convert to JSON format expected by API
+            boundary_json = json.dumps(polygon_coords)
+
+            response = self.session.get(
+                f"{self.base_url}/api/wells/search",
+                params={"boundary": boundary_json},
+                timeout=self.timeout
+            )
+            response.raise_for_status()
+            data = response.json()
+            return [WellData(**item) for item in data]
+
+        except requests.Timeout:
+            raise requests.RequestException(
+                "Polygon search timed out. Try a smaller search area."
+            )
+        except requests.ConnectionError:
+            raise requests.RequestException(
+                "Cannot connect to API. Please ensure the API service is running."
+            )
+        except requests.HTTPError as e:
+            if e.response.status_code == 400:
+                error_detail = e.response.json().get('detail', 'Invalid polygon')
+                raise requests.RequestException(f"Invalid polygon: {error_detail}")
+            elif e.response.status_code == 500:
+                error_detail = e.response.json().get('detail', str(e))
+                raise requests.RequestException(f"Server error: {error_detail}")
+            raise requests.RequestException(f"HTTP error: {str(e)}")
+        except Exception as e:
+            raise requests.RequestException(f"Unexpected error: {str(e)}")

@@ -2,12 +2,13 @@ import sqlite3
 from pathlib import Path
 from contextlib import contextmanager
 from typing import Generator
+import json
 
 from fastapi import FastAPI, HTTPException, status
 from fastapi.responses import JSONResponse
 
-# Import shared model
-from common.models import WellData
+# Import shared models
+from common.models import WellData, GeoPolygon, GeoLocation
 
 app = FastAPI(
     title="Well Data API",
@@ -37,6 +38,110 @@ def get_db_connection() -> Generator[sqlite3.Connection, None, None]:
 def root():
     """Health check endpoint."""
     return {"status": "healthy", "service": "well-data-api"}
+
+
+@app.get("/api/wells/search", response_model=list[WellData])
+def search_wells_by_polygon(
+    boundary: str,
+    limit: int = 1000,
+    offset: int = 0
+):
+    """
+    Search for wells within a geographic polygon boundary.
+
+    Args:
+        boundary: JSON string of (lat, lon) coordinate pairs
+                  Format: '[[32.81,-104.19],[32.66,-104.32],...]'
+                  or '[{"latitude":32.81,"longitude":-104.19},...]'
+        limit: Maximum number of wells to return (default: 1000)
+        offset: Number of wells to skip for pagination (default: 0)
+
+    Returns:
+        List[WellData]: Wells within the polygon boundary
+
+    Raises:
+        HTTPException 400: Invalid polygon format or coordinates
+        HTTPException 500: Database error
+    """
+    try:
+        # Parse boundary JSON string
+        parsed = json.loads(boundary)
+
+        # Handle multiple input formats for flexibility
+        if not isinstance(parsed, list) or len(parsed) == 0:
+            raise ValueError("Boundary must be a non-empty list")
+
+        if isinstance(parsed[0], dict):
+            # Format: [{"latitude":32.81,"longitude":-104.19},...]
+            geo_points = [
+                GeoLocation(latitude=p["latitude"], longitude=p["longitude"])
+                for p in parsed
+            ]
+        elif isinstance(parsed[0], (list, tuple)) and len(parsed[0]) == 2:
+            # Format: [(32.81,-104.19),...] - (lat, lon) tuples
+            geo_points = [
+                GeoLocation(latitude=lat, longitude=lon)
+                for lat, lon in parsed
+            ]
+        else:
+            raise ValueError("Invalid coordinate format. Expected list of tuples or dicts.")
+
+        # Create GeoPolygon and generate SQL filter using ray-casting algorithm
+        polygon = GeoPolygon(points=geo_points)
+        sql_condition, params = polygon.construct_sql_filters(
+            lon_col="longitude",
+            lat_col="latitude"
+        )
+
+        # Query database with polygon filter
+        with get_db_connection() as conn:
+            cursor = conn.cursor()
+
+            # Select all well fields matching polygon condition
+            query = f"""
+                SELECT api, operator, status, well_type, work_type,
+                       directional_status, multi_lateral, mineral_owner,
+                       surface_owner, surface_location, gl_elevation,
+                       kb_elevation, df_elevation, single_multiple_completion,
+                       potash_waiver, spud_date, last_inspection,
+                       true_vertical_depth, latitude, longitude,
+                       coordinate_reference_system, created_at
+                FROM wells
+                WHERE latitude IS NOT NULL
+                  AND longitude IS NOT NULL
+                  AND {sql_condition}
+                LIMIT :limit OFFSET :offset
+            """
+
+            # Merge polygon parameters with pagination parameters
+            params.update({"limit": limit, "offset": offset})
+
+            # Execute with named parameter binding
+            cursor.execute(query, params)
+            rows = cursor.fetchall()
+
+            # Convert database rows to WellData models
+            wells = [WellData.from_db_row(tuple(row)) for row in rows]
+            return wells
+
+    except json.JSONDecodeError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid JSON in boundary parameter: {str(e)}"
+        )
+    except (ValueError, KeyError, IndexError) as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid polygon coordinates: {str(e)}"
+        )
+    except HTTPException:
+        # Re-raise HTTP exceptions
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Database error: {str(e)}"
+        )
 
 
 @app.get("/api/wells/{api_id}", response_model=WellData)

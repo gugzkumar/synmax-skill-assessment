@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field, AliasChoices, model_validator, field_validator
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
 from datetime import datetime, date
 
 
@@ -175,3 +175,80 @@ class WellData(BaseModel):
             coordinate_reference_system=row[20]
             # Note: row[21] is created_at (not part of WellData model)
         )
+
+
+class GeoLocation(BaseModel):
+    """Represents a geographic location as a longitude-latitude pair."""
+
+    longitude: float = Field(..., description="Longitude coordinate")
+    latitude: float = Field(..., description="Latitude coordinate")
+
+
+class GeoLine(BaseModel):
+    """Represents a geographic line defined by two GeoLocation points."""
+
+    start: GeoLocation = Field(..., description="Starting point of the line")
+    end: GeoLocation = Field(..., description="Ending point of the line")
+
+
+class GeoPolygon(BaseModel):
+    """Represents a geographic polygon defined by an ordered list of GeoLocation points."""
+
+    points: List[GeoLocation] = Field(..., description="Ordered list of points defining the polygon boundary")
+
+    def construct_sql_filters(self, lon_col: str = "longitude", lat_col: str = "latitude") -> tuple[str, dict]:
+        """
+        Construct SQL WHERE clause to filter points inside the polygon using ray casting algorithm.
+
+        Args:
+            lon_col: Name of the longitude column in the database
+            lat_col: Name of the latitude column in the database
+
+        Returns:
+            Tuple of (sql_condition, parameters_dict) where:
+            - sql_condition: SQL WHERE clause condition as a string
+            - parameters_dict: Dictionary of named parameters to bind
+
+        Example:
+            polygon = GeoPolygon(points=[...])
+            condition, params = polygon.construct_sql_filters()
+            # Use in query: f"SELECT * FROM wells WHERE {condition}", params
+        """
+        if len(self.points) < 3:
+            raise ValueError("Polygon must have at least 3 points")
+
+        # Build ray-casting algorithm in SQL
+        # For each edge of the polygon, check if a ray from the test point crosses it
+        conditions = []
+        params = {}
+
+        for i in range(len(self.points)):
+            p1 = self.points[i]
+            p2 = self.points[(i + 1) % len(self.points)]  # Wrap around to close the polygon
+
+            # Store polygon points as parameters
+            params[f"poly_lat_{i}"] = p1.latitude
+            params[f"poly_lon_{i}"] = p1.longitude
+            params[f"poly_lat_{i}_next"] = p2.latitude
+            params[f"poly_lon_{i}_next"] = p2.longitude
+
+            # Ray casting condition for this edge
+            # Check if horizontal ray from point intersects with edge
+            edge_condition = f"""(
+                ((:poly_lat_{i} > {lat_col}) != (:poly_lat_{i}_next > {lat_col}))
+                AND
+                ({lon_col} < (:poly_lon_{i} + (:poly_lon_{i}_next - :poly_lon_{i}) *
+                    ({lat_col} - :poly_lat_{i}) / (:poly_lat_{i}_next - :poly_lat_{i})))
+            )"""
+            conditions.append(edge_condition)
+
+        # Join all edge conditions - count crossings using CASE statements
+        # Point is inside if number of crossings is odd
+        crossings_sum = " + ".join([
+            f"CASE WHEN {cond} THEN 1 ELSE 0 END"
+            for cond in conditions
+        ])
+
+        sql_condition = f"(({crossings_sum}) % 2 = 1)"
+
+        return sql_condition, params
