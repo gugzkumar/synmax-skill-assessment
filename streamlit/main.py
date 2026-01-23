@@ -222,18 +222,25 @@ def page_search_wells_on_map():
     st.title("🗺️ Search Wells on Map")
     st.write("Explore well locations interactively on a map.")
 
-    # Initialize map
-    m = folium.Map(location=[37.0902, -95.7129], zoom_start=4)  # Centered on USA
-    wellsGroup = folium.FeatureGroup(name="Wells")
-    boundryGroup = folium.FeatureGroup(name="Boundary Points")
+    # Initialize session state
+    if "polygon_coords" not in st.session_state:
+        st.session_state.polygon_coords = None
+    if "polygon_input_text" not in st.session_state:
+        st.session_state.polygon_input_text = ""
+    if "map_key" not in st.session_state:
+        st.session_state.map_key = 0
 
-
-    # Fetch all wells (consider pagination for large datasets)
+    # Fetch wells
     client = get_api_client()
     try:
         with st.spinner("Loading well locations..."):
-            wells = client.list_wells(limit=1000, offset=0)  # Adjust limit as needed
+            wells = client.list_wells(limit=1000, offset=0)
 
+        # Build map
+        m = folium.Map(location=[37.0902, -95.7129], zoom_start=4)
+        wellsGroup = folium.FeatureGroup(name="Wells")
+
+        # Add well markers
         for well in wells:
             if well.latitude and well.longitude:
                 wellsGroup.add_child(
@@ -244,7 +251,21 @@ def page_search_wells_on_map():
                     )
                 )
 
-        # Display map and zoom to fit all markers
+        wellsGroup.add_to(m)
+
+        # Add polygon if coordinates exist
+        if st.session_state.polygon_coords:
+            folium.Polygon(
+                locations=st.session_state.polygon_coords,
+                color='#FF4500',          # Orange-red border
+                weight=3,                 # Line thickness
+                dash_array='10,5',        # Dashed pattern
+                fill=False,               # No fill
+                opacity=1.0,
+                popup="Search Boundary"
+            ).add_to(m)
+
+        # Fit bounds if wells exist
         if wells:
             latitudes = [well.latitude for well in wells if well.latitude]
             longitudes = [well.longitude for well in wells if well.longitude]
@@ -252,42 +273,106 @@ def page_search_wells_on_map():
                 sw = [min(latitudes), min(longitudes)]
                 ne = [max(latitudes), max(longitudes)]
                 m.fit_bounds([sw, ne], padding=(100, 100))
-                st_map = st_folium(m, width=700, height=500, feature_group_to_add=[wellsGroup, boundryGroup])
-        else:
-            st.error("No well locations available to display on the map. Check if the database has data.")
 
-        # Create free text input for list of longitudes and latitudes that takes a list of tuples
-        st.subheader("Enter Boundry Coordinates")
-        coords_input = st.text_area(
-            "Enter a list of (latitude, longitude) tuples separated by commas:",
-            placeholder="e.g., [(34.05, -118.25), (40.71, -74.00)]",
-            height=100
+        # Render map once with key for controlled updates
+        st_folium(
+            m,
+            width=700,
+            height=500,
+            key=f"folium_map_{st.session_state.map_key}",
+            returned_objects=[]
         )
-        if coords_input:
-            try:
-                coords = eval(coords_input)
-                if isinstance(coords, list) and all(isinstance(t, tuple) and len(t) == 2 for t in coords):
-                    for lat, lon in coords:
-                        boundryGroup.add_child(
-                            folium.Marker(
-                                location=[lat, lon],
-                                popup=f"Custom Point: ({lat}, {lon})",
-                                icon=folium.Icon(color="red", icon="star")
-                            )
-                        )
+
+        # Polygon controls
+        st.divider()
+        st.subheader("Define Search Boundary")
+
+        coords_input = st.text_area(
+            "Enter polygon coordinates:",
+            value=st.session_state.polygon_input_text,
+            placeholder="[(32.81,-104.19),(32.66,-104.32),(32.54,-104.24),(32.50,-104.03)]",
+            height=100,
+            help="Format: List of (latitude, longitude) tuples. Minimum 3 points required."
+        )
+        st.session_state.polygon_input_text = coords_input
+
+        # Buttons
+        col1, col2, _ = st.columns([1, 1, 3])
+
+        with col1:
+            if st.button("Update Polygon", type="primary"):
+                coords, error = parse_polygon_coordinates(st.session_state.polygon_input_text)
+                if error:
+                    st.error(f"❌ {error}")
                 else:
-                    st.error("Invalid input format. Please enter a list of (latitude, longitude) tuples.")
-            except Exception as e:
-                st.error(f"Error parsing input: {str(e)}")
-        
-        st_map = st_folium(m, width=700, height=500, feature_group_to_add=[wellsGroup, boundryGroup])
-        
+                    st.session_state.polygon_coords = coords
+                    st.session_state.map_key += 1  # Trigger map rebuild
+                    st.success(f"✓ Polygon updated with {len(coords)} points")
+                    st.rerun()
 
+        with col2:
+            if st.button("Clear Polygon"):
+                st.session_state.polygon_coords = None
+                st.session_state.polygon_input_text = ""
+                st.session_state.map_key += 1  # Trigger map rebuild
+                st.info("Polygon cleared")
+                st.rerun()
 
+        # Status display
+        if st.session_state.polygon_coords:
+            st.success(f"✓ Polygon active ({len(st.session_state.polygon_coords)} points)")
+        else:
+            st.info("○ No polygon defined")
 
     except requests.RequestException as e:
         st.error(f"Error fetching well locations: {str(e)}")
 
+
+
+def parse_polygon_coordinates(input_text: str) -> tuple[list[tuple[float, float]] | None, str | None]:
+    """
+    Parse polygon coordinates safely from string input.
+
+    Args:
+        input_text: String like "[(32.81,-104.19),(32.66,-104.32)]"
+
+    Returns:
+        (parsed_coords, error_message) - coords is None if parsing fails
+    """
+    import ast
+
+    if not input_text or not input_text.strip():
+        return None, None
+
+    try:
+        parsed = ast.literal_eval(input_text.strip())
+
+        if not isinstance(parsed, list):
+            return None, "Input must be a list of coordinate tuples"
+
+        if len(parsed) < 3:
+            return None, "Polygon must have at least 3 points"
+
+        coords = []
+        for item in parsed:
+            if not isinstance(item, tuple) or len(item) != 2:
+                return None, "Each coordinate must be a (latitude, longitude) tuple"
+
+            lat, lon = item
+            if not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
+                return None, "Latitude and longitude must be numbers"
+
+            if not -90 <= lat <= 90:
+                return None, f"Latitude {lat} out of range [-90, 90]"
+            if not -180 <= lon <= 180:
+                return None, f"Longitude {lon} out of range [-180, 180]"
+
+            coords.append((float(lat), float(lon)))
+
+        return coords, None
+
+    except (ValueError, SyntaxError) as e:
+        return None, f"Invalid format: {str(e)}"
 
 
 def main():
