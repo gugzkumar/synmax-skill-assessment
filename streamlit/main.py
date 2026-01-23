@@ -244,65 +244,65 @@ def page_search_wells_on_map():
     )
     st.session_state.polygon_input_text = coords_input
 
-    # Buttons for polygon and search actions
-    col1, col2, col3, _ = st.columns([1.5, 1.5, 1, 3])
+    # Single button for search
+    col1, col2, _ = st.columns([1.5, 1, 4.5])
 
     with col1:
-        if st.button("Update Search Boundary", type="primary"):
+        if st.button("Search Wells in Boundary", type="primary"):
             coords, error = parse_polygon_coordinates(st.session_state.polygon_input_text)
             if error:
                 st.error(f"❌ {error}")
             else:
                 st.session_state.polygon_coords = coords
-                st.session_state.search_results = None  # Clear previous search results
-                st.session_state.map_key += 1  # Trigger map rebuild
-                st.success(f"✓ Polygon updated with {len(coords)} points")
-                st.rerun()
+                client = get_api_client()
+                try:
+                    with st.spinner("Searching for wells in boundary..."):
+                        results = client.search_wells_by_polygon(coords)
+                        st.session_state.search_results = results
+                        st.session_state.map_key += 1  # Trigger map rebuild
+                        st.success(f"✓ Found {len(results)} wells in boundary")
+                        st.rerun()
+                except requests.RequestException as e:
+                    st.error(f"Search failed: {str(e)}")
 
     with col2:
-        if st.button("Search Wells", disabled=not st.session_state.polygon_coords):
-            client = get_api_client()
-            try:
-                with st.spinner("Searching for wells in boundary..."):
-                    results = client.search_wells_by_polygon(
-                        st.session_state.polygon_coords
-                    )
-                    st.session_state.search_results = results
-                    st.success(f"✓ Found {len(results)} wells in boundary")
-                    st.rerun()
-            except requests.RequestException as e:
-                st.error(f"Search failed: {str(e)}")
-
-    with col3:
         if st.button("Clear All"):
             st.session_state.polygon_coords = None
             st.session_state.polygon_input_text = ""
             st.session_state.search_results = None
             st.session_state.map_key += 1
             st.rerun()
-    
+
     st.divider()
 
-    # Fetch wells
-    client = get_api_client()
-    try:
-        with st.spinner("Loading well locations..."):
-            wells = client.list_wells(limit=1000, offset=0)
+    # Load all wells initially if no search has been performed
+    if st.session_state.search_results is None:
+        client = get_api_client()
+        try:
+            with st.spinner("Loading wells..."):
+                # Load a reasonable number of wells to display initially
+                all_wells = client.list_wells(limit=1000, offset=0)
+                st.session_state.search_results = all_wells
+        except requests.RequestException as e:
+            st.warning(f"Could not load initial wells: {str(e)}")
+            st.session_state.search_results = []
 
-        # Build map
+    # Build map
+    try:
         m = folium.Map(location=[37.0902, -95.7129], zoom_start=4)
         wellsGroup = folium.FeatureGroup(name="Wells")
 
         # Add well markers
-        for well in wells:
-            if well.latitude and well.longitude:
-                wellsGroup.add_child(
-                    folium.Marker(
-                        location=[well.latitude, well.longitude],
-                        popup=f"API: {well.api}<br>Operator: {well.operator or 'N/A'}",
-                        icon=folium.Icon(color="blue", icon="info-sign")
+        if st.session_state.search_results:
+            for well in st.session_state.search_results:
+                if well.latitude and well.longitude:
+                    wellsGroup.add_child(
+                        folium.Marker(
+                            location=[well.latitude, well.longitude],
+                            popup=f"API: {well.api}<br>Operator: {well.operator or 'N/A'}",
+                            icon=folium.Icon(color="blue", icon="info-sign")
+                        )
                     )
-                )
 
         wellsGroup.add_to(m)
 
@@ -318,10 +318,10 @@ def page_search_wells_on_map():
                 popup="Search Boundary"
             ).add_to(m)
 
-        # Fit bounds if wells exist
-        if wells:
-            latitudes = [well.latitude for well in wells if well.latitude]
-            longitudes = [well.longitude for well in wells if well.longitude]
+        # Fit bounds if we have search results
+        if st.session_state.search_results:
+            latitudes = [well.latitude for well in st.session_state.search_results if well.latitude]
+            longitudes = [well.longitude for well in st.session_state.search_results if well.longitude]
             if latitudes and longitudes:
                 sw = [min(latitudes), min(longitudes)]
                 ne = [max(latitudes), max(longitudes)]
@@ -370,14 +370,15 @@ def page_search_wells_on_map():
                     height=400
                 )
 
-                # CSV download button
+                # CSV download button - API numbers only
                 import pandas as pd
-                df = pd.DataFrame(df_data)
-                csv = df.to_csv(index=False)
+                api_list = [well.api for well in st.session_state.search_results]
+                df_api = pd.DataFrame({"api": api_list})
+                csv = df_api.to_csv(index=False)
                 st.download_button(
-                    label="📥 Download Results as CSV",
+                    label="📥 Download API numbers CSV",
                     data=csv,
-                    file_name="well_search_results.csv",
+                    file_name="well_boundry_search_results.csv",
                     mime="text/csv"
                 )
 
