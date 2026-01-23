@@ -3,7 +3,7 @@ import requests
 import pandas as pd
 import sqlite3
 import time
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, Union
 
 # Import shared model
 from common.models import WellData
@@ -98,37 +98,62 @@ def scrape_well_details(html_content: str, api_id: str) -> WellData:
     return WellData(**data)
 
 
+# Database schema definition mapping field names to SQLite types
+WELLS_SCHEMA = {
+    "api": "TEXT PRIMARY KEY",
+    "operator": "TEXT",
+    "status": "TEXT",
+    "well_type": "TEXT",
+    "work_type": "TEXT",
+    "directional_status": "TEXT",
+    "multi_lateral": "TEXT",
+    "mineral_owner": "TEXT",
+    "surface_owner": "TEXT",
+    "surface_location": "TEXT",
+    "gl_elevation": "REAL",
+    "kb_elevation": "REAL",
+    "df_elevation": "REAL",
+    "single_multiple_completion": "TEXT",
+    "potash_waiver": "TEXT",
+    "spud_date": "DATE",
+    "last_inspection": "DATE",
+    "true_vertical_depth": "REAL",
+    "latitude": "REAL",
+    "longitude": "REAL",
+    "coordinate_reference_system": "TEXT",
+    "created_at": "TIMESTAMP DEFAULT CURRENT_TIMESTAMP",
+}
+
+
+def build_create_table_sql(table_name: str, schema: Dict[str, str]) -> str:
+    """Build a CREATE TABLE statement from a schema dictionary."""
+    columns = [f"{col_name} {col_type}" for col_name, col_type in schema.items()]
+    return f"CREATE TABLE IF NOT EXISTS {table_name} ({', '.join(columns)})"
+
+
+def build_insert_sql(table_name: str, schema: Dict[str, str]) -> tuple[str, list[str]]:
+    """
+    Build an INSERT OR REPLACE statement from a schema dictionary.
+    
+    Returns:
+        Tuple of (SQL statement, list of column names in order)
+    """
+    # Exclude the created_at timestamp as it's auto-generated
+    columns = [col for col in schema.keys() if col != "created_at"]
+    placeholders = ", ".join(["?"] * len(columns))
+    column_list = ", ".join(columns)
+    sql = f"INSERT OR REPLACE INTO {table_name} ({column_list}) VALUES ({placeholders})"
+    return sql, columns
+
+
 def init_database(db_path: str = './database/wells.db') -> sqlite3.Connection:
     """Initialize SQLite database and create wells table if it doesn't exist."""
     conn = sqlite3.connect(db_path)
     cursor = conn.cursor()
 
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS wells (
-            api TEXT PRIMARY KEY,
-            operator TEXT,
-            status TEXT,
-            well_type TEXT,
-            work_type TEXT,
-            directional_status TEXT,
-            multi_lateral TEXT,
-            mineral_owner TEXT,
-            surface_owner TEXT,
-            surface_location TEXT,
-            gl_elevation REAL,
-            kb_elevation REAL,
-            df_elevation REAL,
-            single_multiple_completion TEXT,
-            potash_waiver TEXT,
-            spud_date DATE,
-            last_inspection DATE,
-            true_vertical_depth REAL,
-            latitude REAL,
-            longitude REAL,
-            coordinate_reference_system TEXT,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    ''')
+    # Build and execute the CREATE TABLE statement programmatically
+    create_table_sql = build_create_table_sql("wells", WELLS_SCHEMA)
+    cursor.execute(create_table_sql)
 
     conn.commit()
     return conn
@@ -142,25 +167,22 @@ def bulk_insert_well_data(conn: sqlite3.Connection, data_list: list[WellData]):
 
     cursor = conn.cursor()
 
-    # Prepare data tuples for bulk insert using the model's to_db_tuple method
-    values = [data.to_db_tuple() for data in data_list]
+    # Build the INSERT statement programmatically
+    insert_sql, column_order = build_insert_sql("wells", WELLS_SCHEMA)
 
-    cursor.executemany('''
-        INSERT OR REPLACE INTO wells (
-            api, operator, status, well_type, work_type, directional_status,
-            multi_lateral, mineral_owner, surface_owner, surface_location,
-            gl_elevation, kb_elevation, df_elevation, single_multiple_completion,
-            potash_waiver, spud_date, last_inspection, true_vertical_depth,
-            latitude, longitude, coordinate_reference_system
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ''', values)
+    # Prepare data tuples, ensuring values match the column order from the schema
+    values = []
+    for data in data_list:
+        row = tuple(getattr(data, col, None) for col in column_order)
+        values.append(row)
 
+    cursor.executemany(insert_sql, values)
     conn.commit()
     print(f"✓ Bulk inserted {len(data_list)} well records into database")
 
 
 def main():
-    """Main function to fetch and store well data for first 5 API IDs."""
+    """Main function to fetch and store all well data."""
     # Read API IDs from CSV
     csv_file_path = './webscraper/apis_pythondev_test.csv'
     df = pd.read_csv(csv_file_path)
