@@ -2,6 +2,8 @@ import streamlit as st
 from utils.api_client import WellAPIClient
 from common.models import WellData
 import requests
+import pandas as pd
+import numpy as np
 
 
 # Page configuration
@@ -155,14 +157,14 @@ def page_browse_wells():
             for well in wells:
                 df_data.append({
                     "API": well.api,
-                    "Operator": well.operator or "N/A",
-                    "Status": well.status or "N/A",
-                    "Well Type": well.well_type or "N/A",
-                    "Work Type": well.work_type or "N/A",
-                    "Surface Location": well.surface_location or "N/A",
-                    "Latitude": well.latitude or "N/A",
-                    "Longitude": well.longitude or "N/A",
-                    "Spud Date": well.spud_date or "N/A",
+                    "Operator": well.operator or np.nan,
+                    "Status": well.status or np.nan,
+                    "Well Type": well.well_type or np.nan,
+                    "Work Type": well.work_type or np.nan,
+                    "Surface Location": well.surface_location or np.nan,
+                    "Latitude": well.latitude or np.nan,
+                    "Longitude": well.longitude or np.nan,
+                    "Spud Date": well.spud_date or pd.NaT
                 })
 
             st.dataframe(df_data, use_container_width=True, hide_index=True)
